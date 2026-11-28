@@ -34,20 +34,21 @@ REVOKE ALL ON orbis_customer.daily_ledger_web_operators, orbis_customer.daily_le
 
 CREATE FUNCTION public.orbis_daily_ledger_web_grant(p_auth_user_id uuid, p_session_id uuid)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  WITH live_customer_session AS (
+    SELECT u.id AS auth_user_id
+    FROM auth.sessions s
+    JOIN auth.users u ON u.id = s.user_id
+    WHERE s.id = p_session_id AND u.id = p_auth_user_id
+      AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
+      AND (s.not_after IS NULL OR s.not_after > now())
+  )
   SELECT jsonb_build_object('version', 'orbis.daily-ledger.web.v1', 'ownerId', g.owner_id,
     'capability', 'webLedger', 'tier', g.tier, 'active', true, 'certified', true)
-  FROM auth.sessions s
-  JOIN auth.users u ON u.id = s.user_id
-  JOIN orbis_customer.accounts a ON a.auth_user_id = u.id
+  FROM live_customer_session s
+  JOIN orbis_customer.accounts a ON a.auth_user_id = s.auth_user_id
+  JOIN orbis_identity.identities i ON i.orbis_identity_id = a.orbis_identity_id
   JOIN orbis_customer.daily_ledger_web_grants g ON g.owner_id = a.orbis_identity_id
-  WHERE s.id = p_session_id AND u.id = p_auth_user_id
-    AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
-    AND (s.not_after IS NULL OR s.not_after > now())
-    AND EXISTS (
-      SELECT 1 FROM orbis_identity.identities i
-      WHERE i.orbis_identity_id = a.orbis_identity_id AND i.subject_kind = 'person'
-        AND i.lifecycle IN ('active', 'provisional')
-    )
+  WHERE i.subject_kind = 'person' AND i.lifecycle IN ('active', 'provisional')
     AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now());
 $$;
 
