@@ -5,6 +5,8 @@ import { CustomerError } from './error.js'
 import { productScope, productBinding } from './product.js'
 import { customerInput, passwordCredentials } from './input.js'
 
+import { dailyLedgerCustomerGrant, dailyLedgerGrantInput, requireDailyLedgerGrantManager } from './daily-ledger-web.js'
+
 const AUTHORITY = 'https://aqcwhqdzniruvoqwfsij.supabase.co'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 const identity = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
@@ -14,8 +16,20 @@ function record(value: unknown): ObjectValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
   return value as ObjectValue
 }
+
+function customerResponseError(path: string, status: number) {
+  if (path === '/rest/v1/rpc/orbis_admin_set_daily_ledger_web_grant') {
+    if (status === 409) return new CustomerError(409, 'DAILY_LEDGER_GRANT_REQUEST_CONFLICT')
+    if (status === 400) return new CustomerError(400, 'DAILY_LEDGER_GRANT_TARGET_INVALID')
+    if (status === 403) return new CustomerError(403, 'DAILY_LEDGER_GRANT_DENIED')
+  }
+  if (status === 429) return new CustomerError(429, 'CUSTOMER_RATE_LIMITED')
+  if (status === 400 || status === 401 || status === 422) return new CustomerError(401, 'CUSTOMER_AUTH_FAILED')
+  return new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
+}
+
 export type CustomerServiceOptions = {
-  enabled?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
+  enabled?: boolean; dailyLedgerWebGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
 export function createCustomerService(options: CustomerServiceOptions) {
   const request = async (path: string, key: string, body?: unknown, bearer?: string) => {
@@ -24,11 +38,7 @@ export function createCustomerService(options: CustomerServiceOptions) {
       headers: { apikey: key, authorization: `Bearer ${bearer ?? key}`, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
     })
-    if (!response.ok) {
-      if (response.status === 429) throw new CustomerError(429, 'CUSTOMER_RATE_LIMITED')
-      if (response.status === 400 || response.status === 401 || response.status === 422) throw new CustomerError(401, 'CUSTOMER_AUTH_FAILED')
-      throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
-    }
+    if (!response.ok) throw customerResponseError(path, response.status)
     const text = await response.text()
     if (text.length > 65_536) throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
     return JSON.parse(text) as unknown
@@ -77,6 +87,23 @@ export function createCustomerService(options: CustomerServiceOptions) {
     const customer = await account(user)
     return { version: 'orbis.customer.v1', customer,
       session: { accessToken: session.access_token, refreshToken: session.refresh_token, expiresIn: session.expires_in } }
+  }
+  async function verifiedSession(accessToken: string, requestedProduct?: string) {
+    ready()
+    const user = await verify(accessToken)
+    const customer = await account(user)
+    const session = { version: 'orbis.customer.v1', customer }
+    if (!options.dailyLedgerWebGrants || requestedProduct !== 'orbis-khata') return session
+    try {
+      const value = await request('/rest/v1/rpc/orbis_daily_ledger_web_grant', options.serviceKey!, {
+        p_auth_user_id: user.id, p_session_id: user.session_id,
+      })
+      const dailyLedger = dailyLedgerCustomerGrant(value, customer.orbisIdentityId)
+      return dailyLedger ? { ...session, dailyLedger } : session
+    } catch {
+      // A grant lookup failure must leave existing sign-in and product sessions available.
+      return session
+    }
   }
   return {
     available() { return Boolean(options.enabled && options.origin === AUTHORITY && options.publicKey && options.serviceKey) },
@@ -132,7 +159,23 @@ export function createCustomerService(options: CustomerServiceOptions) {
       })
       return productBinding(value, { ...scope, orbisIdentityId: customer.orbisIdentityId })
     },
-    async current(accessToken: string) { ready(); return { version: 'orbis.customer.v1', customer: await account(await verify(accessToken)) } },
+    current(accessToken: string) { return verifiedSession(accessToken) },
+    verifiedSession,
+    async setDailyLedgerWebGrant(owner: OwnerBinding, body: unknown) {
+      ready()
+      const sessionId = requireDailyLedgerGrantManager(owner)
+      if (!options.dailyLedgerWebGrants) throw new CustomerError(503, 'DAILY_LEDGER_GRANTS_DISABLED')
+      const input = dailyLedgerGrantInput(body)
+      const result = record(await request('/rest/v1/rpc/orbis_admin_set_daily_ledger_web_grant', options.serviceKey!, {
+        p_actor: owner.authUserId, p_actor_identity: owner.orbisIdentityId,
+        p_session: sessionId, p_owner: input.ownerId, p_action: input.action,
+        p_tier: input.tier, p_expires_at: input.expiresAt, p_request_id: input.requestId,
+      }))
+      if (result.ownerId !== input.ownerId || result.requestId !== input.requestId || result.action !== input.action) {
+        throw new CustomerError(503, 'DAILY_LEDGER_GRANT_RECEIPT_INVALID')
+      }
+      return { requestId: input.requestId, ownerId: input.ownerId, action: input.action }
+    },
     async logout(accessToken: string) {
       ready(); await verify(accessToken)
       // Supabase logout returns an empty response, so do not parse it as JSON.
