@@ -16,6 +16,18 @@ function record(value: unknown): ObjectValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
   return value as ObjectValue
 }
+
+function customerResponseError(path: string, status: number) {
+  if (path === '/rest/v1/rpc/orbis_admin_set_daily_ledger_web_grant') {
+    if (status === 409) return new CustomerError(409, 'DAILY_LEDGER_GRANT_REQUEST_CONFLICT')
+    if (status === 400) return new CustomerError(400, 'DAILY_LEDGER_GRANT_TARGET_INVALID')
+    if (status === 403) return new CustomerError(403, 'DAILY_LEDGER_GRANT_DENIED')
+  }
+  if (status === 429) return new CustomerError(429, 'CUSTOMER_RATE_LIMITED')
+  if (status === 400 || status === 401 || status === 422) return new CustomerError(401, 'CUSTOMER_AUTH_FAILED')
+  return new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
+}
+
 export type CustomerServiceOptions = {
   enabled?: boolean; dailyLedgerWebGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
@@ -26,16 +38,7 @@ export function createCustomerService(options: CustomerServiceOptions) {
       headers: { apikey: key, authorization: `Bearer ${bearer ?? key}`, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000),
     })
-    if (!response.ok) {
-      if (path === '/rest/v1/rpc/orbis_admin_set_daily_ledger_web_grant') {
-        if (response.status === 409) throw new CustomerError(409, 'DAILY_LEDGER_GRANT_REQUEST_CONFLICT')
-        if (response.status === 400) throw new CustomerError(400, 'DAILY_LEDGER_GRANT_TARGET_INVALID')
-        if (response.status === 403) throw new CustomerError(403, 'DAILY_LEDGER_GRANT_DENIED')
-      }
-      if (response.status === 429) throw new CustomerError(429, 'CUSTOMER_RATE_LIMITED')
-      if (response.status === 400 || response.status === 401 || response.status === 422) throw new CustomerError(401, 'CUSTOMER_AUTH_FAILED')
-      throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
-    }
+    if (!response.ok) throw customerResponseError(path, response.status)
     const text = await response.text()
     if (text.length > 65_536) throw new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
     return JSON.parse(text) as unknown

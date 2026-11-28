@@ -39,12 +39,15 @@ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
   FROM auth.sessions s
   JOIN auth.users u ON u.id = s.user_id
   JOIN orbis_customer.accounts a ON a.auth_user_id = u.id
-  JOIN orbis_identity.identities i ON i.orbis_identity_id = a.orbis_identity_id
   JOIN orbis_customer.daily_ledger_web_grants g ON g.owner_id = a.orbis_identity_id
   WHERE s.id = p_session_id AND u.id = p_auth_user_id
     AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
     AND (s.not_after IS NULL OR s.not_after > now())
-    AND i.subject_kind = 'person' AND i.lifecycle IN ('active', 'provisional')
+    AND EXISTS (
+      SELECT 1 FROM orbis_identity.identities i
+      WHERE i.orbis_identity_id = a.orbis_identity_id AND i.subject_kind = 'person'
+        AND i.lifecycle IN ('active', 'provisional')
+    )
     AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now());
 $$;
 
