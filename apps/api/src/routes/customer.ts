@@ -4,7 +4,8 @@ import type { FastifyInstance } from 'fastify'
 import { createCustomerRecovery } from '../customer/recovery.js'
 import { createCustomerService, CustomerError } from '../customer/service.js'
 
-type Service = ReturnType<typeof createCustomerService>
+type Service = Pick<ReturnType<typeof createCustomerService>,
+  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'>
 export function registerCustomerRoutes(app: FastifyInstance, service: Service = createCustomerService({
   enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
   origin: process.env.ORBIS_CUSTOMER_SUPABASE_URL,

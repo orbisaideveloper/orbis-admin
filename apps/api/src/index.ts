@@ -1,3 +1,4 @@
+import { registerDailyLedgerWebGrants } from './routes/daily-ledger-web-grants.js'
 import { registerCustomerObservability } from './routes/customer-observability.js'
 import { registerCustomerVerification } from './routes/customer-verification.js'
 import { registerCustomerDirectory } from './routes/customer-directory.js'
@@ -96,6 +97,7 @@ export function buildApp(
   registerCustomerRoutes(app)
   registerCustomerVerification(app)
   registerCustomerDirectory(app)
+  registerDailyLedgerWebGrants(app)
   registerCustomerObservability(app)
 
   if (options.webRoot) {
