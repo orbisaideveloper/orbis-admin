@@ -420,7 +420,7 @@ describe('ORBIS Admin API', () => {
   })
 
   it('starts and closes the Fastify server without requiring a web build', async () => {
-    const app = await startServer(0)
+    const app = await startServer(0, {}, '127.0.0.1')
 
     expect(app.server.listening).toBe(true)
 

@@ -110,12 +110,13 @@ export function buildApp(
 export async function startServer(
   port: number,
   options: BuildAppOptions = {},
+  host = '0.0.0.0',
 ): Promise<FastifyInstance> {
   console.info('[orbis-admin-runtime] startup_begin')
   try {
     const app = buildApp(options)
     await app.listen({
-      host: '0.0.0.0',
+      host,
       port,
     })
     console.info('[orbis-admin-runtime] listening_ready')

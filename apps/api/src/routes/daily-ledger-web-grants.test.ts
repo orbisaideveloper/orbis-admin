@@ -160,3 +160,34 @@ it('publishes a grant only for a verified internal Khata request and fails close
     expect(failed.json()).not.toHaveProperty('dailyLedger')
   } finally { await app.close() }
 })
+
+it('issues audit only through the scoped, verified service session and fails closed on revocation', async () => {
+  const grant = { version: 'orbis.daily-ledger.audit.v1', ownerId: target, tier: 'Premium', capability: 'auditLedger',
+    active: true, certified: true, role: 'admin' }
+  const lookup = vi.fn().mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(Response.json(null))
+  const fetchImpl: typeof fetch = async url => {
+    const path = new URL(String(url)).pathname
+    if (path === '/auth/v1/user') return Response.json({ id: actor.authUserId })
+    if (path.endsWith('/orbis_customer_bootstrap')) return Response.json({ orbisIdentityId: target, displayId: 'ORB-U-23456789' })
+    if (path.endsWith('/orbis_daily_ledger_audit_grant')) return lookup()
+    return new Response(null, { status: 404 })
+  }
+  const current = createCustomerService({ origin, enabled: true, publicKey: 'fixture-public', serviceKey: 'fixture-service',
+    fetchImpl, dailyLedgerAuditGrants: true })
+  const app = Fastify()
+  registerCustomerVerification(app, { key, current: current.verifiedSession })
+  const claims = Buffer.from(JSON.stringify({ sub: actor.authUserId, iss: origin + '/auth/v1',
+    role: 'authenticated', session_id: actor.sessionId })).toString('base64url')
+  const authorization = 'Bearer e30.' + claims + '.signature'
+  const path = '/api/v1/service/customer/session?product=orbis-khata'
+  const headers = { authorization, 'x-orbis-verification-key': key }
+  try {
+    expect((await app.inject({ url: path, headers: { authorization } })).statusCode).toBe(403)
+    expect(await current.current(authorization.slice(7))).not.toHaveProperty('dailyLedgerAudit')
+    expect(lookup).not.toHaveBeenCalled()
+    expect((await app.inject({ url: path, headers })).json().dailyLedgerAudit).toEqual(grant)
+    expect((await app.inject({ url: path, headers })).json()).not.toHaveProperty('dailyLedgerAudit')
+    lookup.mockResolvedValueOnce(Response.json({ ...grant, ownerId: actor.orbisIdentityId }))
+    expect((await app.inject({ url: path, headers })).json()).not.toHaveProperty('dailyLedgerAudit')
+  } finally { await app.close() }
+})
