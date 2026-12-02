@@ -9,7 +9,8 @@ export function registerCustomerVerification(app: FastifyInstance, options: {
   const current = options.current ?? createCustomerService({ enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
     origin: process.env.ORBIS_CUSTOMER_SUPABASE_URL, publicKey: process.env.ORBIS_CUSTOMER_PUBLISHABLE_KEY,
     serviceKey: process.env.ORBIS_CUSTOMER_SERVICE_KEY,
-    dailyLedgerWebGrants: process.env.ORBIS_DAILY_LEDGER_WEB_GRANTS === 'enabled' }).verifiedSession
+    dailyLedgerWebGrants: process.env.ORBIS_DAILY_LEDGER_WEB_GRANTS === 'enabled',
+    dailyLedgerAuditGrants: process.env.ORBIS_DAILY_LEDGER_AUDIT_GRANTS === 'enabled' }).verifiedSession
   app.get<{ Querystring: { product?: string } }>('/api/v1/service/customer/session', async (request, reply) => {
     reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff')
     const supplied = request.headers['x-orbis-verification-key']

@@ -28,8 +28,18 @@ function customerResponseError(path: string, status: number) {
   return new CustomerError(503, 'CUSTOMER_SERVICE_UNAVAILABLE')
 }
 
+function auditGrant(input: unknown, ownerId: string) {
+  if (!input || typeof input !== 'object') return undefined
+  const value = input as ObjectValue
+  if (value.version !== 'orbis.daily-ledger.audit.v1' || value.ownerId !== ownerId ||
+      value.capability !== 'auditLedger' || value.tier !== 'Premium' || value.active !== true ||
+      value.certified !== true || (value.role !== 'owner' && value.role !== 'admin')) return undefined
+  return { version: value.version, ownerId, capability: value.capability, tier: value.tier,
+    active: true, certified: true, role: value.role }
+}
+
 export type CustomerServiceOptions = {
-  enabled?: boolean; dailyLedgerWebGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
+  enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
 export function createCustomerService(options: CustomerServiceOptions) {
   const request = async (path: string, key: string, body?: unknown, bearer?: string) => {
@@ -93,18 +103,21 @@ export function createCustomerService(options: CustomerServiceOptions) {
     const user = await verify(accessToken)
     const customer = await account(user)
     const session = { version: 'orbis.customer.v1', customer }
-    if (!options.dailyLedgerWebGrants || requestedProduct !== 'orbis-khata') return session
-    try {
-      const value = await request('/rest/v1/rpc/orbis_daily_ledger_web_grant', options.serviceKey!, {
-        p_auth_user_id: user.id, p_session_id: user.session_id,
-      })
-      const dailyLedger = dailyLedgerCustomerGrant(value, customer.orbisIdentityId)
-      return dailyLedger ? { ...session, dailyLedger } : session
-    } catch {
-      // A grant lookup failure must leave existing sign-in and product sessions available.
-      return session
-    }
+    if (requestedProduct !== 'orbis-khata') return session
+    const argumentsForGrant = { p_auth_user_id: user.id, p_session_id: user.session_id }
+    const [web, audit] = await Promise.all([
+      options.dailyLedgerWebGrants
+        ? request('/rest/v1/rpc/orbis_daily_ledger_web_grant', options.serviceKey!, argumentsForGrant).catch(() => null)
+        : null,
+      options.dailyLedgerAuditGrants
+        ? request('/rest/v1/rpc/orbis_daily_ledger_audit_grant', options.serviceKey!, argumentsForGrant).catch(() => null)
+        : null,
+    ])
+    const dailyLedger = dailyLedgerCustomerGrant(web, customer.orbisIdentityId)
+    const dailyLedgerAudit = auditGrant(audit, customer.orbisIdentityId)
+    return { ...session, ...(dailyLedger && { dailyLedger }), ...(dailyLedgerAudit && { dailyLedgerAudit }) }
   }
+
   return {
     available() { return Boolean(options.enabled && options.origin === AUTHORITY && options.publicKey && options.serviceKey) },
     async authenticate(body: unknown, signup: boolean) {
