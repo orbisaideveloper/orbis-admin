@@ -189,5 +189,10 @@ it('issues audit only through the scoped, verified service session and fails clo
     expect((await app.inject({ url: path, headers })).json()).not.toHaveProperty('dailyLedgerAudit')
     lookup.mockResolvedValueOnce(Response.json({ ...grant, ownerId: actor.orbisIdentityId }))
     expect((await app.inject({ url: path, headers })).json()).not.toHaveProperty('dailyLedgerAudit')
+    lookup.mockRejectedValueOnce(new Error('private audit provider failure'))
+    const failed = await app.inject({ url: path, headers })
+    expect(failed.statusCode).toBe(200)
+    expect(failed.json()).toEqual({ version: 'orbis.customer.v1',
+      customer: { orbisIdentityId: target, displayId: 'ORB-U-23456789' } })
   } finally { await app.close() }
 })
