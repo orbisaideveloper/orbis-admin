@@ -5,9 +5,10 @@ import { createCustomerRecovery } from '../customer/recovery.js'
 import { createCustomerService, CustomerError } from '../customer/service.js'
 
 type Service = Pick<ReturnType<typeof createCustomerService>,
-  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'>
+  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle'>>
 export function registerCustomerRoutes(app: FastifyInstance, service: Service = createCustomerService({
   enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
+  googleClientId: process.env.ORBIS_CUSTOMER_GOOGLE_CLIENT_ID,
   origin: process.env.ORBIS_CUSTOMER_SUPABASE_URL,
   publicKey: process.env.ORBIS_CUSTOMER_PUBLISHABLE_KEY,
   serviceKey: process.env.ORBIS_CUSTOMER_SERVICE_KEY,
@@ -51,6 +52,15 @@ export function registerCustomerRoutes(app: FastifyInstance, service: Service = 
     scope.post('/password', { bodyLimit: 4096 }, async request => recovery.password(token(request.headers.authorization), request.body))
     scope.post('/signup', { bodyLimit: 4096 }, async request => observeLogin(() => service.authenticate(request.body, true), true, request.headers.origin, recordLogin))
     scope.post('/login', { bodyLimit: 4096 }, async request => observeLogin(() => service.authenticate(request.body, false), false, request.headers.origin, recordLogin))
+    const googleAccess = (header: string | undefined) => header === undefined ? undefined : token(header)
+    scope.post('/google/challenge', { bodyLimit: 1024 }, async request => {
+      if (!service.googleChallenge) throw new CustomerError(503, 'CUSTOMER_GOOGLE_UNAVAILABLE')
+      return service.googleChallenge(googleAccess(request.headers.authorization))
+    })
+    scope.post('/google', { bodyLimit: 12288 }, async request => {
+      if (!service.authenticateGoogle) throw new CustomerError(503, 'CUSTOMER_GOOGLE_UNAVAILABLE')
+      return service.authenticateGoogle(request.body, googleAccess(request.headers.authorization))
+    })
     scope.post('/refresh', { bodyLimit: 16384 }, async request => service.refresh(request.body))
     scope.get<{ Params: { project: string; environment: string } }>('/session/products/:project/:environment', async request =>
       service.product(token(request.headers.authorization), request.params.project, request.params.environment))

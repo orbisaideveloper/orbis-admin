@@ -1,3 +1,4 @@
+import { googleAudience, googleChallenge, googleSubject } from './google.js'
 import { directoryResult } from './directory.js'
 import type { OwnerBinding } from '../security/owner.js'
 import { profileInput, profileResult } from './profile.js'
@@ -39,7 +40,7 @@ function auditGrant(input: unknown, ownerId: string) {
 }
 
 export type CustomerServiceOptions = {
-  enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
+  googleClientId?: string; enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
 export function createCustomerService(options: CustomerServiceOptions) {
   const request = async (path: string, key: string, body?: unknown, bearer?: string) => {
@@ -86,7 +87,7 @@ export function createCustomerService(options: CustomerServiceOptions) {
     }
     return { orbisIdentityId: result.orbisIdentityId, displayId: result.displayId }
   }
-  const sessionResult = async (value: unknown) => {
+  const sessionResult = async (value: unknown, expectedUser?: string) => {
     const session = record(value)
     if (typeof session.access_token !== 'string' || typeof session.refresh_token !== 'string' ||
         !session.refresh_token || typeof session.expires_in !== 'number' ||
@@ -94,6 +95,7 @@ export function createCustomerService(options: CustomerServiceOptions) {
       throw new CustomerError(503, 'CUSTOMER_SESSION_UNAVAILABLE')
     }
     const user = await verify(session.access_token)
+    if (expectedUser && user.id !== expectedUser) throw new CustomerError(401, 'CUSTOMER_GOOGLE_LINK_REQUIRED')
     const customer = await account(user)
     return { version: 'orbis.customer.v1', customer,
       session: { accessToken: session.access_token, refreshToken: session.refresh_token, expiresIn: session.expires_in } }
@@ -118,8 +120,38 @@ export function createCustomerService(options: CustomerServiceOptions) {
     return { ...session, ...(dailyLedger && { dailyLedger }), ...(dailyLedgerAudit && { dailyLedgerAudit }) }
   }
 
+  function requireGoogle() {
+    ready()
+    const audience = googleAudience(options.googleClientId)
+    if (!audience) throw new CustomerError(503, 'CUSTOMER_GOOGLE_UNAVAILABLE')
+    return audience
+  }
+  const googleState = (digest: string, userId: string | null, subject?: string) =>
+    request('/rest/v1/rpc/orbis_customer_google_challenge', options.serviceKey!, {
+      p_digest: digest, p_user: userId, p_subject: subject ?? null,
+    })
   return {
     available() { return Boolean(options.enabled && options.origin === AUTHORITY && options.publicKey && options.serviceKey) },
+    async googleChallenge(accessToken?: string) {
+      const clientId = requireGoogle()
+      const user = accessToken ? await verify(accessToken) : undefined
+      const challenge = googleChallenge()
+      const result = record(await googleState(challenge.digest, user?.id ?? null))
+      if (result.issued !== true) throw new CustomerError(503, 'CUSTOMER_GOOGLE_UNAVAILABLE')
+      return { clientId, nonce: challenge.nonce, nonceDigest: challenge.digest }
+    },
+    async authenticateGoogle(body: unknown, accessToken?: string) {
+      const audience = requireGoogle()
+      const user = accessToken ? await verify(accessToken) : undefined
+      const proof = await googleSubject(body, audience)
+      const state = record(await googleState(proof.digest, user?.id ?? null, proof.subject))
+      if (typeof state.userId !== 'string' || !uuid.test(state.userId) || (user && user.id !== state.userId)) {
+        throw new CustomerError(401, 'CUSTOMER_GOOGLE_LINK_REQUIRED')
+      }
+      const session = await request('/auth/v1/token?grant_type=id_token', options.publicKey!,
+        { provider: 'google', id_token: proof.idToken, nonce: proof.nonce, ...(user && { link_identity: true }) }, accessToken)
+      return sessionResult(session, state.userId)
+    },
     async authenticate(body: unknown, signup: boolean) {
       ready()
       const input = customerInput(body, signup)
