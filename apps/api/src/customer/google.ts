@@ -30,7 +30,7 @@ export async function googleSubject(body: unknown, audience: string) {
   const digest = googleNonceDigest(nonce)
   try {
     const payload = (await google.verifyIdToken({ idToken, audience })).getPayload()
-    if (!payload || payload.nonce !== digest || payload.email_verified !== true ||
+    if (payload?.nonce !== digest || payload.email_verified !== true ||
         typeof payload.email !== 'string' || payload.email.length > 254 || !/^[^\s@]+@[^\s@]+$/u.test(payload.email) ||
         !/^\d{1,255}$/u.test(payload.sub) || payload.exp <= Date.now() / 1000) {
       throw new Error('Invalid Google claims')
