@@ -8,6 +8,7 @@ type Service = Pick<ReturnType<typeof createCustomerService>,
   'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle'>>
 export function registerCustomerRoutes(app: FastifyInstance, service: Service = createCustomerService({
   enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
+  googleSignup: process.env.ORBIS_CUSTOMER_GOOGLE_SIGNUP === 'enabled',
   googleClientId: process.env.ORBIS_CUSTOMER_GOOGLE_CLIENT_ID,
   origin: process.env.ORBIS_CUSTOMER_SUPABASE_URL,
   publicKey: process.env.ORBIS_CUSTOMER_PUBLISHABLE_KEY,

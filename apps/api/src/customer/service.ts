@@ -40,7 +40,7 @@ function auditGrant(input: unknown, ownerId: string) {
 }
 
 export type CustomerServiceOptions = {
-  googleClientId?: string; enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
+  googleClientId?: string; googleSignup?: boolean; enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
 export function createCustomerService(options: CustomerServiceOptions) {
   const request = async (path: string, key: string, body?: unknown, bearer?: string) => {
@@ -144,13 +144,25 @@ export function createCustomerService(options: CustomerServiceOptions) {
       const audience = requireGoogle()
       const user = accessToken ? await verify(accessToken) : undefined
       const proof = await googleSubject(body, audience)
-      const state = record(await googleState(proof.digest, user?.id ?? null, proof.subject))
-      if (typeof state.userId !== 'string' || !uuid.test(state.userId) || (user && user.id !== state.userId)) {
+      const signup = !user && options.googleSignup === true
+      const state = record(signup
+        ? await request('/rest/v1/rpc/orbis_customer_google_signup', options.serviceKey!, {
+          p_digest: proof.digest, p_subject: proof.subject, p_email: proof.email,
+        })
+        : await googleState(proof.digest, user?.id ?? null, proof.subject))
+      const newAccount = signup && state.signup === true
+      if (!newAccount && (typeof state.userId !== 'string' || !uuid.test(state.userId) || (user && user.id !== state.userId))) {
         throw new CustomerError(401, 'CUSTOMER_GOOGLE_LINK_REQUIRED')
       }
       const session = await request('/auth/v1/token?grant_type=id_token', options.publicKey!,
         { provider: 'google', id_token: proof.idToken, nonce: proof.nonce, ...(user && { link_identity: true }) }, accessToken)
-      return sessionResult(session, state.userId)
+      const signedIn = newAccount
+        ? record(await request('/rest/v1/rpc/orbis_customer_google_signup_identity', options.serviceKey!, { p_subject: proof.subject }))
+        : state
+      if (typeof signedIn.userId !== 'string' || !uuid.test(signedIn.userId)) {
+        throw new CustomerError(401, 'CUSTOMER_GOOGLE_LINK_REQUIRED')
+      }
+      return sessionResult(session, signedIn.userId)
     },
     async authenticate(body: unknown, signup: boolean) {
       ready()

@@ -21,9 +21,13 @@ const verified = { iss: 'https://accounts.google.com', aud: clientId, iat: now, 
 const options = { enabled: true, origin: authority, publicKey: 'publishable', serviceKey: 'fixture-only' }
 
 function setup(...answers: unknown[]) {
+  return setupGoogle(false, ...answers)
+}
+
+function setupGoogle(googleSignup: boolean, ...answers: unknown[]) {
   const fetchImpl = vi.fn<typeof fetch>()
   for (const value of answers) fetchImpl.mockResolvedValueOnce(Response.json(value))
-  return { service: createCustomerService({ ...options, googleClientId: clientId, fetchImpl }), fetchImpl }
+  return { service: createCustomerService({ ...options, googleClientId: clientId, googleSignup, fetchImpl }), fetchImpl }
 }
 function verifyAs(payload: typeof verified) {
   const verifier: { verifyIdToken(options: VerifyIdTokenOptions): Promise<LoginTicket> } = OAuth2Client.prototype
@@ -79,4 +83,39 @@ it('links only with a verified ORBIS bearer and rejects conflicts before exchang
   expect((await service.authenticateGoogle(input, access)).customer).toEqual(binding)
   expect(fetchImpl.mock.calls[2][1]?.headers).toMatchObject({ authorization: 'Bearer ' + access })
   expect(JSON.parse(String(fetchImpl.mock.calls[2][1]?.body))).toMatchObject({ link_identity: true })
+})
+
+
+it('provisions a new verified Google account through the same canonical bootstrap', async () => {
+  verifyAs(verified)
+  const { service, fetchImpl } = setupGoogle(true, { signup: true }, session, { userId }, providerUser, binding)
+  expect((await service.authenticateGoogle(input)).customer).toEqual(binding)
+  expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+    p_digest: digest, p_subject: verified.sub, p_email: verified.email,
+  })
+  expect(fetchImpl.mock.calls[1][0]).toContain('grant_type=id_token')
+  expect(fetchImpl.mock.calls[2][0]).toContain('orbis_customer_google_signup_identity')
+  expect(JSON.parse(String(fetchImpl.mock.calls[4][1]?.body))).toMatchObject({ p_auth_user_id: userId, p_session_id: sessionId })
+})
+
+it('stops before token exchange on a signup collision or replay', async () => {
+  verifyAs(verified)
+  const { service, fetchImpl } = setupGoogle(true, {})
+  await expect(service.authenticateGoogle(input)).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_LINK_REQUIRED' })
+  expect(fetchImpl).toHaveBeenCalledTimes(1)
+})
+
+it('uses the canonical provider binding on a fresh retry after an interrupted signup', async () => {
+  verifyAs(verified)
+  const { service, fetchImpl } = setupGoogle(true, { userId }, session, providerUser, binding)
+  expect((await service.authenticateGoogle(input)).customer).toEqual(binding)
+  expect(fetchImpl.mock.calls[2][0]).toContain('/auth/v1/user')
+})
+
+it('rejects a provider session that resolves to a different user than the bound Google subject', async () => {
+  verifyAs(verified)
+  const { service, fetchImpl } = setupGoogle(true, { signup: true }, session,
+    { userId: '44444444-4444-4444-8444-444444444444' }, providerUser)
+  await expect(service.authenticateGoogle(input)).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_LINK_REQUIRED' })
+  expect(fetchImpl).toHaveBeenCalledTimes(4)
 })
