@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import json
+import os
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -79,10 +80,20 @@ print(
 )
 print(f"unresolved issues: {issue_total}")
 
+def annotation_text(value):
+    return str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 if failures:
     print("STRICT SONAR POLICY: FAILED")
     for failure in failures:
         print(f"- {failure}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for failure in failures:
+            print("::error title=ORBIS Sonar policy::" + annotation_text(failure))
+        for issue in issues_data.get("issues", [])[:25]:
+            detail = " ".join(str(issue.get(field, "")) for field in ("rule", "component", "line", "message"))
+            print("::notice title=Sonar issue::" + annotation_text(detail))
     sys.exit(1)
 
 print("STRICT SONAR POLICY: PASS")

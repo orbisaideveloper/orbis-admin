@@ -4,10 +4,10 @@ import { registerCustomerRoutes } from './customer'
 import { CustomerError } from '../customer/service'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
-function fixture() {
+function fixture(google = {}) {
   const app = Fastify()
   const service = { directory: vi.fn().mockResolvedValue({ rows: [], nextCursor: null }), profile: vi.fn().mockResolvedValue({ version: 'orbis.customer.profile.v1' }), available: vi.fn().mockReturnValue(true), product: vi.fn().mockResolvedValue({ version: 'orbis.customer.product.v1' }), authenticate: vi.fn().mockResolvedValue({ version: 'orbis.customer.v1' }), refresh: vi.fn().mockResolvedValue({ version: 'orbis.customer.v1' }), current: vi.fn().mockResolvedValue({ version: 'orbis.customer.v1' }), logout: vi.fn().mockResolvedValue({ signedOut: true }) }
-  registerCustomerRoutes(app, service, ['https://maya.example', 'https://khata.example'])
+  registerCustomerRoutes(app, { ...service, ...google }, ['https://maya.example', 'https://khata.example'])
   return { app, service }
 }
 describe('central customer routes', () => {
@@ -66,4 +66,32 @@ describe('central customer routes', () => {
     expect((await app.inject({ method: 'POST', url: '/api/v1/customer/login', payload: {} })).json()).toEqual({ error: 'CUSTOMER_AUTH_NOT_CONFIGURED' })
     await app.close()
   })
+})
+
+it('routes anonymous and authenticated Google operations and rejects missing handlers', async () => {
+  const googleChallenge = vi.fn().mockResolvedValue({ nonce: 'fixture' })
+  const authenticateGoogle = vi.fn().mockResolvedValue({ customer: 'fixture' })
+  const endpoints = [
+    ['google/challenge', googleChallenge],
+    ['google', authenticateGoogle],
+  ] as const
+  const enabled = fixture({ googleChallenge, authenticateGoogle })
+  const disabled = fixture()
+  try {
+    for (const [path, handler] of endpoints) {
+      const url = '/api/v1/customer/' + path
+      const payload = { fixture: true }
+      for (const headers of [{}, { authorization: 'Bearer owner' }]) {
+        expect((await enabled.app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(200)
+      }
+      expect(handler).toHaveBeenCalledTimes(2)
+      expect(handler.mock.lastCall?.at(-1)).toBe('owner')
+      expect(handler.mock.calls[0]?.at(-1)).toBeUndefined()
+      expect((await enabled.app.inject({ method: 'POST', url, headers: { authorization: 'Basic owner' }, payload })).statusCode).toBe(401)
+      expect((await disabled.app.inject({ method: 'POST', url, payload })).json()).toEqual({ error: 'CUSTOMER_GOOGLE_UNAVAILABLE' })
+    }
+  } finally {
+    await enabled.app.close()
+    await disabled.app.close()
+  }
 })
