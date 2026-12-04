@@ -48,29 +48,23 @@ REVOKE ALL ON FUNCTION orbis_google_private.authorize_new_google_user() FROM PUB
 CREATE TRIGGER orbis_customer_authorize_google_signup
   BEFORE INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION orbis_google_private.authorize_new_google_user();
 
-CREATE OR REPLACE FUNCTION orbis_google_private.require_explicit_google_link()
+-- PostgreSQL runs same-event triggers by name. Translate the transaction-bound
+-- signup grant before the existing explicit-link guard consumes it.
+CREATE FUNCTION orbis_google_private.bind_signup_to_identity()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE proof text;
 BEGIN
-  IF TG_OP = 'UPDATE' THEN
-    IF OLD.provider <> 'google' AND NEW.provider <> 'google' THEN RETURN NEW; END IF;
-    IF (NEW.user_id, NEW.provider, NEW.provider_id) IS NOT DISTINCT FROM (OLD.user_id, OLD.provider, OLD.provider_id) THEN RETURN NEW; END IF;
-    RAISE EXCEPTION 'Google identity reassignment requires administrative migration' USING ERRCODE = '42501';
-  END IF;
-  IF NEW.provider <> 'google' THEN RETURN NEW; END IF;
-  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('orbis-google:' || NEW.user_id::text, 0));
-  IF EXISTS (SELECT FROM auth.identities WHERE provider = 'google' AND user_id = NEW.user_id) THEN
-    RAISE EXCEPTION 'Google identity already recorded' USING ERRCODE = '42501';
-  END IF;
-  SELECT digest INTO proof FROM orbis_google_private.challenge
-    WHERE used AND expires_at > now() AND link_subject = NEW.provider_id
-      AND (user_id = NEW.user_id OR (signup_user = NEW.user_id AND signup_xid = pg_catalog.pg_current_xact_id()))
-    ORDER BY expires_at, digest LIMIT 1 FOR UPDATE;
-  IF proof IS NULL THEN RAISE EXCEPTION 'Explicit Google account authorization required' USING ERRCODE = '42501'; END IF;
-  UPDATE orbis_google_private.challenge SET link_subject = NULL WHERE digest = proof;
+  UPDATE orbis_google_private.challenge
+    SET user_id = NEW.user_id, signup_user = NULL, signup_xid = NULL
+    WHERE used AND user_id IS NULL AND signup_user = NEW.user_id
+      AND signup_xid = pg_catalog.pg_current_xact_id()
+      AND link_subject = NEW.provider_id AND expires_at > now();
   RETURN NEW;
 END;
 $$;
+REVOKE ALL ON FUNCTION orbis_google_private.bind_signup_to_identity() FROM PUBLIC, anon, authenticated, service_role;
+CREATE TRIGGER orbis_customer_bind_google_signup
+  BEFORE INSERT ON auth.identities FOR EACH ROW WHEN (NEW.provider = 'google')
+  EXECUTE FUNCTION orbis_google_private.bind_signup_to_identity();
 
 CREATE FUNCTION public.orbis_customer_google_signup_identity(p_subject text)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
