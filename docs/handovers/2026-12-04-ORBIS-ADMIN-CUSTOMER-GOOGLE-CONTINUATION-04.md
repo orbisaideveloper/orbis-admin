@@ -104,3 +104,9 @@ History opens the prefilled form for active supported income, expense, transfer,
 - `apps/api/src/customer/google.test.ts`
 - `apps/api/src/routes/customer.test.ts`
 - `docs/handovers/2026-12-04-ORBIS-ADMIN-CUSTOMER-GOOGLE-CONTINUATION-04.md`
+
+## Verified delivery receipt
+
+Recorded 2026-12-04 21:49:19 IST. The final source and handover checkpoint branch was pushed and GitHub verified commit `c60956dc141d083ddbe45199a172c2a37242ce3b` with tree `67e499cdb3278af61e7804aadb5a86316c3c644f`. Both local bundle restores matched their remote checkpoint and passed the SHA256 manifest. All previously pinned refs were preserved.
+
+[Khata PR](https://github.com/orbisaideveloper/orbis-khata/pull/6) · [Admin PR](https://github.com/orbisaideveloper/orbis-admin/pull/30). This repository’s main was verified at `6d7f0859eac58e93b8e1fb59863400f6fd9921c6` when the candidate was delivered for review. GitHub check status at this receipt: Build, Test & Safety Audit IN_PROGRESS, Staging Verification Gate SUCCESS.
