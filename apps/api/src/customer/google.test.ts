@@ -119,3 +119,24 @@ it('rejects a provider session that resolves to a different user than the bound 
   await expect(service.authenticateGoogle(input)).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_LINK_REQUIRED' })
   expect(fetchImpl).toHaveBeenCalledTimes(4)
 })
+
+it('rejects malformed Google input before remote verification', async () => {
+  const verifier = verifyAs(verified)
+  const { service, fetchImpl } = setup()
+  await expect(service.authenticateGoogle([])).rejects.toMatchObject({ code: 'CUSTOMER_INPUT_INVALID' })
+  expect(verifier).not.toHaveBeenCalled()
+  expect(fetchImpl).not.toHaveBeenCalled()
+})
+
+it('fails closed when an anonymous challenge cannot be stored', async () => {
+  const { service, fetchImpl } = setup({ issued: false })
+  await expect(service.googleChallenge()).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_UNAVAILABLE' })
+  expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toMatchObject({ p_user: null })
+})
+
+it.each([{}, { userId: 'invalid' }])('requires a persisted identity after signup exchange', async bindingResult => {
+  verifyAs(verified)
+  const { service, fetchImpl } = setupGoogle(true, { signup: true }, session, bindingResult)
+  await expect(service.authenticateGoogle(input)).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_LINK_REQUIRED' })
+  expect(fetchImpl).toHaveBeenCalledTimes(3)
+})
