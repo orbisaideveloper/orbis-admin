@@ -18,7 +18,12 @@ function input(value: unknown, keys: readonly string[]): Json {
   return body
 }
 function address(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value)
+  if (typeof value !== 'string' || value.length > 254 || /\s/u.test(value)) return false
+  const separator = value.indexOf('@')
+  if (separator < 1 || separator !== value.lastIndexOf('@')) return false
+  // The domain needs a dot between two nonempty parts, without regex backtracking.
+  const dot = value.indexOf('.', separator + 2)
+  return dot >= 0 && dot < value.length - 1
 }
 function pass(value: unknown, minimum: number): value is string {
   return typeof value === 'string' && value.length >= minimum && value.length <= 128
@@ -116,9 +121,14 @@ export function createCustomerSecurity(options: Options, verifyActor: (token: st
         throw new CustomerError(400, 'CUSTOMER_INPUT_INVALID')
       }
       const actor = await expectMode(token, true)
-      const contact = address(actor.email) ? { email: actor.email } :
-        actor.phone && /^\+?\d{7,16}$/u.test(actor.phone) ? { phone: actor.phone } : null
-      if (!contact) throw new CustomerError(409, 'CUSTOMER_PASSWORD_RECOVERY_CONTACT_REQUIRED')
+      let contact: { email: string } | { phone: string }
+      if (address(actor.email)) {
+        contact = { email: actor.email }
+      } else if (actor.phone && /^\+?\d{7,16}$/u.test(actor.phone)) {
+        contact = { phone: actor.phone }
+      } else {
+        throw new CustomerError(409, 'CUSTOMER_PASSWORD_RECOVERY_CONTACT_REQUIRED')
+      }
       const proof = await request('/auth/v1/token?grant_type=password', options.publicKey!, {
         method: 'POST', body: { ...contact, password: body.currentPassword },
       })

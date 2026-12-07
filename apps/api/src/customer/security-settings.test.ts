@@ -58,6 +58,17 @@ describe('customer security status', () => {
       googleAccounts: [{ email: 'verified@example.test' }, { email: null }] })
     expect(f.calls[0]).toMatchObject({ token: 'Bearer test-service', body: { p_auth_user_id: actor.id, p_session_id: actor.session_id } })
   })
+  it.each(['missing-at.test', '@example.test', 'owner@@example.test', 'owner@example',
+    'owner@.test', 'owner@example.', 'owner@exam ple.test', 'owner@example.test\n',
+    'a'.repeat(247) + '@e.test', 'a'.repeat(248) + '@e.test'])('preserves the status address boundary for %s', async email => {
+    const f = fixture()
+    f.queue(statusPath, Response.json({ passwordSet: false, googleAccounts: [{ email }] }))
+    if (email.length === 254) {
+      await expect(f.service.status(current)).resolves.toMatchObject({ googleAccounts: [{ email }] })
+    } else {
+      await expect(f.service.status(current)).rejects.toMatchObject({ code: 'CUSTOMER_SECURITY_STATUS_UNAVAILABLE' })
+    }
+  })
   it('uses the standard server fetch when no fixture transport is injected', async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json(statusResult))
     vi.stubGlobal('fetch', transport)
@@ -121,6 +132,12 @@ describe('fresh proof before mutation', () => {
     const f = fixture({ passwordSet: true })
     f.verifyActor.mockImplementation(async token => ({ ...(token === freshToken ? fresh : actor), email: null }))
     await f.service.changePassword(current, { password: newPassword, currentPassword: oldPassword })
+    expect(f.calls[1]?.body).toEqual({ phone: actor.phone, password: oldPassword })
+  })
+  it('falls back to the verified phone when the provider email is malformed', async () => {
+    const f = fixture({ passwordSet: true })
+    f.verifyActor.mockImplementation(async token => ({ ...(token === freshToken ? fresh : actor), email: 'owner@@example.test' }))
+    await expect(f.service.changePassword(current, { password: newPassword, currentPassword: oldPassword })).resolves.toEqual({ passwordUpdated: true })
     expect(f.calls[1]?.body).toEqual({ phone: actor.phone, password: oldPassword })
   })
   it('does not fall back to a supplied or unparseable contact', async () => {

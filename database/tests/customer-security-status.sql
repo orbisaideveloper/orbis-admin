@@ -21,10 +21,12 @@ DECLARE
   other_session uuid := '20000000-0000-4000-8000-000000000002';
   expired uuid := '20000000-0000-4000-8000-000000000003';
   function_name constant text := 'public.orbis_customer_security_status(uuid,uuid)';
+  execute_privilege constant text := 'EXECUTE';
+  google_provider constant text := 'google';
   result jsonb;
 BEGIN
-  IF has_function_privilege('anon',function_name,'EXECUTE') OR has_function_privilege('authenticated',function_name,'EXECUTE')
-     OR NOT has_function_privilege('service_role',function_name,'EXECUTE') THEN
+  IF has_function_privilege('anon',function_name,execute_privilege) OR has_function_privilege('authenticated',function_name,execute_privilege)
+     OR NOT has_function_privilege('service_role',function_name,execute_privilege) THEN
     RAISE EXCEPTION 'Unexpected execute permissions';
   END IF;
   INSERT INTO auth.users VALUES (one,'',NULL), (two,'synthetic-hash-must-not-leave-db',NULL);
@@ -32,9 +34,9 @@ BEGIN
   INSERT INTO orbis_customer.accounts VALUES (one,one), (two,two);
   INSERT INTO orbis_identity.identities VALUES (one,'person','provisional'), (two,'person','active');
   INSERT INTO auth.identities VALUES
-    ('30000000-0000-4000-8000-000000000001',one,'google','234','{"email":"trusted@example.test","email_verified":true,"sub":"private"}'),
-    ('30000000-0000-4000-8000-000000000002',one,'google','456','{"email":"untrusted@example.test","email_verified":false}'),
-    ('30000000-0000-4000-8000-000000000003',two,'google','777','{"email":"other@example.test","email_verified":true}'),
+    ('30000000-0000-4000-8000-000000000001',one,google_provider,'234','{"email":"trusted@example.test","email_verified":true,"sub":"private"}'),
+    ('30000000-0000-4000-8000-000000000002',one,google_provider,'456','{"email":"untrusted@example.test","email_verified":false}'),
+    ('30000000-0000-4000-8000-000000000003',two,google_provider,'777','{"email":"other@example.test","email_verified":true}'),
     ('30000000-0000-4000-8000-000000000004',one,'other','999','{"email":"excluded@example.test","email_verified":true}');
   result := public.orbis_customer_security_status(one,live);
   IF result IS DISTINCT FROM '{"passwordSet":false,"googleAccounts":[{"email":"trusted@example.test"},{"email":null}]}'::jsonb THEN
