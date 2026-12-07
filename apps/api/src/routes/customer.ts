@@ -5,9 +5,10 @@ import { createCustomerRecovery } from '../customer/recovery.js'
 import { createCustomerService, CustomerError } from '../customer/service.js'
 
 type Service = Pick<ReturnType<typeof createCustomerService>,
-  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle'>>
+  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle' | 'security'>>
 export function registerCustomerRoutes(app: FastifyInstance, service: Service = createCustomerService({
   enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
+  customerSecuritySettings: process.env.ORBIS_CUSTOMER_SECURITY_SETTINGS === 'enabled',
   googleSignup: process.env.ORBIS_CUSTOMER_GOOGLE_SIGNUP === 'enabled',
   googleClientId: process.env.ORBIS_CUSTOMER_GOOGLE_CLIENT_ID,
   origin: process.env.ORBIS_CUSTOMER_SUPABASE_URL,
@@ -51,6 +52,17 @@ export function registerCustomerRoutes(app: FastifyInstance, service: Service = 
     scope.post('/recover', { bodyLimit: 4096 }, async request => recovery.recover(request.body, allowedOrigins))
     scope.post('/recovery', { bodyLimit: 4096 }, async request => recovery.verify(request.body))
     scope.post('/password', { bodyLimit: 4096 }, async request => recovery.password(token(request.headers.authorization), request.body))
+    const security = () => {
+      if (!service.security) throw new CustomerError(503, 'CUSTOMER_SECURITY_DISABLED')
+      return service.security
+    }
+    scope.get('/security', async request => security().status(token(request.headers.authorization)))
+    scope.post('/security/password/google-challenge', { bodyLimit: 1024 }, async request =>
+      security().googleSetChallenge(token(request.headers.authorization)))
+    scope.post('/security/password/set', { bodyLimit: 12288 }, async request =>
+      security().setPassword(token(request.headers.authorization), request.body))
+    scope.post('/security/password/change', { bodyLimit: 4096 }, async request =>
+      security().changePassword(token(request.headers.authorization), request.body))
     scope.post('/signup', { bodyLimit: 4096 }, async request => observeLogin(() => service.authenticate(request.body, true), true, request.headers.origin, recordLogin))
     scope.post('/login', { bodyLimit: 4096 }, async request => observeLogin(() => service.authenticate(request.body, false), false, request.headers.origin, recordLogin))
     const googleAccess = (header: string | undefined) => header === undefined ? undefined : token(header)

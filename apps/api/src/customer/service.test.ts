@@ -8,13 +8,29 @@ const binding = { orbisIdentityId, displayId: 'ORB-U-23456789' }
 const user = { id: userId, user_metadata: { display_name: 'অজয়', role: 'owner' } }
 const session = { access_token: access, refresh_token: 'refresh', expires_in: 3600 }
 const settings = { external: { email: true, phone: true }, mailer_autoconfirm: true, phone_autoconfirm: true }
-function setup(values: unknown[]) {
+function setup(values: unknown[], options: { enabled?: boolean; customerSecuritySettings?: boolean } = {}) {
   const mock = vi.fn()
   for (const value of values) mock.mockResolvedValueOnce(value instanceof Response ? value : Response.json(value))
-  const service = createCustomerService({ enabled: true, origin: 'https://aqcwhqdzniruvoqwfsij.supabase.co', publicKey: 'public', serviceKey: 'private', fetchImpl: mock })
+  const service = createCustomerService({ enabled: true, origin: 'https://aqcwhqdzniruvoqwfsij.supabase.co', publicKey: 'public', serviceKey: 'private', fetchImpl: mock, ...options })
   return { service, mock }
 }
 describe('central customer authentication', () => {
+  it('reads security settings only after central verification of the caller', async () => {
+    const state = { passwordSet: true, googleAccounts: [{ email: 'owner@example.test' }] }
+    const { service, mock } = setup([user, state], { customerSecuritySettings: true })
+    await expect(service.security.status(access)).resolves.toEqual({ version: 'orbis.customer.security.v1', ...state })
+    expect(mock).toHaveBeenCalledTimes(2)
+    const [[identityUrl, identityRequest], [statusUrl, statusRequest]] = mock.mock.calls
+    expect(identityUrl).toMatch(/\/auth\/v1\/user$/u)
+    expect(identityRequest.headers.authorization).toBe('Bearer ' + access)
+    expect(statusUrl).toMatch(/\/rest\/v1\/rpc\/orbis_customer_security_status$/u)
+    expect(JSON.parse(statusRequest.body)).toEqual({ p_auth_user_id: userId, p_session_id: sessionId })
+  })
+  it('does not contact the provider for security settings when central auth is not configured', async () => {
+    const { service, mock } = setup([], { enabled: false, customerSecuritySettings: true })
+    await expect(service.security.status(access)).rejects.toMatchObject({ code: 'CUSTOMER_AUTH_NOT_CONFIGURED' })
+    expect(mock).not.toHaveBeenCalled()
+  })
   it('signs up a phone customer through the central authority and returns its stable ID', async () => {
     const { service, mock } = setup([settings, session, user, binding])
     const result = await service.authenticate({ name: 'অজয়', identifier: '9876543210', password: 'password' }, true)
