@@ -5,6 +5,7 @@ import { profileInput, profileResult } from './profile.js'
 import { CustomerError } from './error.js'
 import { productScope, productBinding } from './product.js'
 import { customerInput, passwordCredentials } from './input.js'
+import { createCustomerSecurity } from './security-settings.js'
 
 import { dailyLedgerCustomerGrant, dailyLedgerGrantInput, requireDailyLedgerGrantManager } from './daily-ledger-web.js'
 
@@ -40,6 +41,7 @@ function auditGrant(input: unknown, ownerId: string) {
 }
 
 export type CustomerServiceOptions = {
+  customerSecuritySettings?: boolean;
   googleClientId?: string; googleSignup?: boolean; enabled?: boolean; dailyLedgerWebGrants?: boolean; dailyLedgerAuditGrants?: boolean; origin?: string; publicKey?: string; serviceKey?: string; fetchImpl?: typeof fetch
 }
 export function createCustomerService(options: CustomerServiceOptions) {
@@ -131,6 +133,8 @@ export function createCustomerService(options: CustomerServiceOptions) {
       p_digest: digest, p_user: userId, p_subject: subject ?? null,
     })
   return {
+    security: createCustomerSecurity({ enabled: options.customerSecuritySettings, origin: AUTHORITY, publicKey: options.publicKey,
+      serviceKey: options.serviceKey, googleClientId: options.googleClientId, fetchImpl: options.fetchImpl }, async token => { ready(); return verify(token) }),
     available() { return Boolean(options.enabled && options.origin === AUTHORITY && options.publicKey && options.serviceKey) },
     async googleChallenge(accessToken?: string) {
       const clientId = requireGoogle()
@@ -144,6 +148,10 @@ export function createCustomerService(options: CustomerServiceOptions) {
       const audience = requireGoogle()
       const user = accessToken ? await verify(accessToken) : undefined
       const proof = await googleSubject(body, audience)
+      // New security settings keep Gmail-based identity switching separate from linking.
+      if(options.customerSecuritySettings && user?.email && user.email.toLowerCase()!==proof.email){
+        throw new CustomerError(409,'CUSTOMER_GOOGLE_ACCOUNT_SWITCH_REQUIRED')
+      }
       const signup = !user && options.googleSignup === true
       const state = record(signup
         ? await request('/rest/v1/rpc/orbis_customer_google_signup', options.serviceKey!, {

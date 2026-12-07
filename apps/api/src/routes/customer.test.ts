@@ -95,3 +95,40 @@ it('routes anonymous and authenticated Google operations and rejects missing han
     await disabled.app.close()
   }
 })
+
+it('routes security only under the existing bearer and allowed-origin boundary', async () => {
+  const security = {
+    status: vi.fn().mockResolvedValue({ version: 'orbis.customer.security.v1' }),
+    googleSetChallenge: vi.fn().mockResolvedValue({ nonce: 'test' }),
+    setPassword: vi.fn().mockResolvedValue({ passwordUpdated: true }),
+    changePassword: vi.fn().mockResolvedValue({ passwordUpdated: true }),
+  }
+  const { app } = fixture({ security })
+  try {
+    const url = '/api/v1/customer/security'
+    const headers = { authorization: 'Bearer own', origin: 'https://khata.example' }
+    expect((await app.inject({ url })).statusCode).toBe(401)
+    expect((await app.inject({ url, headers: { ...headers, origin: 'https://not-allowed.example' } })).statusCode).toBe(403)
+    expect(security.status).not.toHaveBeenCalled()
+    expect((await app.inject({ url, headers })).headers['cache-control']).toBe('no-store')
+    expect(security.status).toHaveBeenCalledWith('own')
+    const payload = { local: true }
+    for (const path of ['google-challenge', 'set', 'change']) {
+      expect((await app.inject({ method: 'POST', url: url + '/password/' + path, headers, payload })).statusCode).toBe(200)
+    }
+    expect(security.googleSetChallenge).toHaveBeenCalledWith('own')
+    expect(security.setPassword).toHaveBeenCalledWith('own', payload)
+    expect(security.changePassword).toHaveBeenCalledWith('own', payload)
+  } finally { await app.close() }
+})
+
+it('keeps the new settings feature disabled by default, even with an existing Authorization header', async () => {
+  vi.stubEnv('ORBIS_CUSTOMER_SECURITY_SETTINGS', '')
+  const app = Fastify()
+  registerCustomerRoutes(app)
+  try {
+    const response = await app.inject({ url: '/api/v1/customer/security', headers: { authorization: 'Bearer existing' } })
+    expect(response.statusCode).toBe(503)
+    expect(response.json()).toEqual({ error: 'CUSTOMER_SECURITY_DISABLED' })
+  } finally { await app.close() }
+})

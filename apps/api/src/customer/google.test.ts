@@ -140,3 +140,21 @@ it.each([{}, { userId: 'invalid' }])('requires a persisted identity after signup
   await expect(service.authenticateGoogle(input)).rejects.toMatchObject({ code: 'CUSTOMER_GOOGLE_LINK_REQUIRED' })
   expect(fetchImpl).toHaveBeenCalledTimes(3)
 })
+
+it('keeps a different Gmail out of a signed-in ORBIS account when new Security settings are enabled',async()=>{
+  verifyAs(verified)
+  const fetchImpl=vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({...providerUser,email:'other@example.test'}))
+  const service=createCustomerService({...options,googleClientId:clientId,customerSecuritySettings:true,fetchImpl})
+  await expect(service.authenticateGoogle(input,access)).rejects.toMatchObject({code:'CUSTOMER_GOOGLE_ACCOUNT_SWITCH_REQUIRED'})
+  expect(fetchImpl).toHaveBeenCalledTimes(1)
+})
+
+it('uses the same canonical identity when explicitly linking its matching Google email',async()=>{
+  verifyAs(verified)
+  const fetchImpl=vi.fn<typeof fetch>()
+  for(const result of [{...providerUser,email:verified.email.toUpperCase()},{userId},session,providerUser,binding]){
+    fetchImpl.mockResolvedValueOnce(Response.json(result))
+  }
+  const service=createCustomerService({...options,googleClientId:clientId,customerSecuritySettings:true,fetchImpl})
+  await expect(service.authenticateGoogle(input,access)).resolves.toMatchObject({customer:binding})
+})
