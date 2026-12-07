@@ -132,3 +132,12 @@ it('keeps the new settings feature disabled by default, even with an existing Au
     expect(response.json()).toEqual({ error: 'CUSTOMER_SECURITY_DISABLED' })
   } finally { await app.close() }
 })
+
+it('returns a public disabled error for route adapters without a security service', async () => {
+  const { app } = fixture()
+  try {
+    const response = await app.inject({ url: '/api/v1/customer/security', headers: { authorization: 'Bearer existing' } })
+    expect(response.statusCode).toBe(503)
+    expect(response.json()).toEqual({ error: 'CUSTOMER_SECURITY_DISABLED' })
+  } finally { await app.close() }
+})
