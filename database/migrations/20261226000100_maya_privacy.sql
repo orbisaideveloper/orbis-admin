@@ -39,11 +39,12 @@ alter table orbis_customer.maya_associations enable row level security;
 alter table orbis_customer.maya_associations force row level security;
 revoke all on orbis_customer.maya_associations from public,anon,authenticated,service_role;
 
-create function public.orbis_maya_associate(p_user uuid,p_session uuid)
-returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
-declare ident uuid; signed_at timestamptz;
+-- Shared session validation and identity lock. Only callable by the owning definer functions.
+create function orbis_customer.lock_maya_session(p_user uuid,p_session uuid)
+returns table(identity_id uuid,session_created_at timestamptz)
+language plpgsql security invoker set search_path=pg_catalog as $$
 begin
- select a.orbis_identity_id,s.created_at into ident,signed_at
+ select a.orbis_identity_id,s.created_at into identity_id,session_created_at
  from auth.sessions s join auth.users u on u.id=s.user_id
  join orbis_customer.accounts a on a.auth_user_id=u.id
  join orbis_identity.identities i using(orbis_identity_id)
@@ -51,8 +52,20 @@ begin
  and (s.not_after is null or s.not_after>clock_timestamp())
  and i.subject_kind='person' and i.lifecycle in ('active','provisional')
  for share of s,u,a,i;
+ if found then
+  perform pg_advisory_xact_lock(hashtextextended('maya-birth-profiles:'||identity_id::text,0));
+  return next;
+ end if;
+end $$;
+revoke all on function orbis_customer.lock_maya_session(uuid,uuid) from public,anon,authenticated,service_role;
+
+create function public.orbis_maya_associate(p_user uuid,p_session uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare ident uuid;
+begin
+ select m.identity_id into ident
+ from orbis_customer.lock_maya_session(p_user,p_session) m;
  if not found then return '"denied"'::jsonb; end if;
- perform pg_advisory_xact_lock(hashtextextended('maya-birth-profiles:'||ident::text,0));
  if exists(select from orbis_customer.maya_closures where identity_id=ident)
  then return '"closed"'::jsonb; end if;
  insert into orbis_customer.maya_associations(identity_id) values(ident) on conflict do nothing;
@@ -65,16 +78,9 @@ create function orbis_customer.maya_deletion(p_user uuid,p_session uuid,p_reques
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
 declare ident uuid; signed_at timestamptz; ticket orbis_customer.maya_closures;
 begin
- select a.orbis_identity_id,s.created_at into ident,signed_at
- from auth.sessions s join auth.users u on u.id=s.user_id
- join orbis_customer.accounts a on a.auth_user_id=u.id
- join orbis_identity.identities i using(orbis_identity_id)
- where s.id=p_session and s.user_id=p_user and u.deleted_at is null
- and (s.not_after is null or s.not_after>clock_timestamp())
- and i.subject_kind='person' and i.lifecycle in ('active','provisional')
- for share of s,u,a,i;
+ select m.identity_id,m.session_created_at into ident,signed_at
+ from orbis_customer.lock_maya_session(p_user,p_session) m;
  if not found then return '"denied"'::jsonb; end if;
- perform pg_advisory_xact_lock(hashtextextended('maya-birth-profiles:'||ident::text,0));
  select * into ticket from orbis_customer.maya_closures where identity_id=ident;
  if not found then
   if p_request is null then return null; end if;

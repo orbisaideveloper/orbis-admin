@@ -76,6 +76,14 @@ it('associates the verified Central session only and accepts safe retries',async
  expect(mock.mock.calls[1][0]).toBe(issuer+'/rest/v1/rpc/orbis_maya_associate')
  expect(JSON.parse(String(mock.mock.calls[1][1]?.body))).toEqual({p_user:sub,p_session:sid})
 })
+it('matches complete configured origins after trimming and deduplication',async()=>{
+ vi.stubEnv('ORBIS_MAYA_ASSOCIATION_ORIGINS',` https://other.test , ${origin} , ${origin} `)
+ expect((await setup('associated').app.inject(join)).statusCode).toBe(200)
+ vi.stubEnv('ORBIS_MAYA_ASSOCIATION_ORIGINS',`${origin}.invalid`)
+ const denied=setup('associated')
+ expect((await denied.app.inject(join)).statusCode).toBe(403)
+ expect(denied.mock).not.toHaveBeenCalled()
+})
 it('rejects unapproved origins, identities, input, sessions and unavailable configuration',async()=>{
  vi.stubEnv('ORBIS_MAYA_ASSOCIATION_ORIGINS',undefined)
  expect((await setup().app.inject(join)).statusCode).toBe(403)

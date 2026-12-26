@@ -31,12 +31,12 @@ export function registerMayaPrivacy(app: FastifyInstance, deletion?: Deletion, a
   const path = '/maya/privacy/deletion-requests'
   const page = process.env.ORBIS_MAYA_DELETION_PAGE
   const active = process.env.ORBIS_MAYA_DELETION === 'enabled'
-  const origins = (process.env.ORBIS_MAYA_ASSOCIATION_ORIGINS ?? '').split(',').map(item => item.trim())
+  const origins = new Set((process.env.ORBIS_MAYA_ASSOCIATION_ORIGINS ?? '').split(',').map(item => item.trim()))
   const protocol = 'orbis.maya.association.v1'
   app.post('/maya/association', { bodyLimit: 512 }, async request => {
     if (!active || !deletion || !associate) throw unavailable()
     const {origin, authorization} = request.headers
-    if (!origin || !origins.includes(origin)) throw new CustomerError(403, 'CUSTOMER_ORIGIN_DENIED')
+    if (!origin || !origins.has(origin)) throw new CustomerError(403, 'CUSTOMER_ORIGIN_DENIED')
     if (!authorization?.startsWith('Bearer ')) throw new CustomerError(401, 'CUSTOMER_LOGIN_REQUIRED')
     const body = request.body
     if (!body || typeof body !== 'object' || !('scope' in body) || body.scope !== scope)

@@ -13,5 +13,6 @@ drop function orbis_customer.guard_maya_closed();
 drop function public.orbis_maya_deletion(uuid,uuid,uuid);
 drop function orbis_customer.maya_deletion(uuid,uuid,uuid);
 drop function orbis_customer.finish_maya_deletion(uuid,uuid);
+drop function orbis_customer.lock_maya_session(uuid,uuid);
 drop table orbis_customer.maya_closures;
 commit;

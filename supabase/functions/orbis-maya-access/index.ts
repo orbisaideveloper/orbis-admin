@@ -4,12 +4,7 @@ import { decideAccess } from './core.mjs'
 const json = (status:number, body:unknown) => new Response(JSON.stringify(body), {
   status, headers: {'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'},
 })
-Deno.serve(async request => {
-  if(request.method!=='POST')return json(405,{error:'method_not_allowed'})
-  const key=request.headers.get('x-orbis-service-key')?.trim()
-  if(!key)return json(401,{error:'service_key_required'})
-  if(!request.headers.get('content-type')?.startsWith('application/json'))return json(400,{error:'json_required'})
-  let body:unknown
+async function readBody(request:Request) {
   try {
     const reader=request.body?.getReader();if(!reader)return json(400,{error:'invalid_request'})
     const chunks:Uint8Array[]=[];let size=0
@@ -26,8 +21,17 @@ Deno.serve(async request => {
       chunks.push(value);
     }
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
-    body=JSON.parse(new TextDecoder().decode(bytes))
+    return {body:JSON.parse(new TextDecoder().decode(bytes)) as unknown}
   }catch{return json(400,{error:'invalid_request'})}
+}
+Deno.serve(async request => {
+  if(request.method!=='POST')return json(405,{error:'method_not_allowed'})
+  const key=request.headers.get('x-orbis-service-key')?.trim()
+  if(!key)return json(401,{error:'service_key_required'})
+  if(!request.headers.get('content-type')?.startsWith('application/json'))return json(400,{error:'json_required'})
+  const parsed=await readBody(request)
+  if(parsed instanceof Response)return parsed
+  const {body}=parsed
   const sessionId=request.headers.get('x-orbis-maya-session')
   if(sessionId!==null && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(sessionId))
     return json(400,{error:'invalid_session'})
@@ -65,7 +69,9 @@ Deno.serve(async request => {
       }
       return rows.map(row=>row.orbis_identity_id)
     })
-    return result?json(200,sessionId && result.allowed ? {...result,sessionId} : result):json(400,{error:'invalid_request'})
+    if(!result)return json(400,{error:'invalid_request'})
+    const responseBody=sessionId && result.allowed ? {...result,sessionId} : result
+    return json(200,responseBody)
   }catch{return json(503,{error:'policy_unavailable'})}
   finally{await sql.end({timeout:1})}
 })

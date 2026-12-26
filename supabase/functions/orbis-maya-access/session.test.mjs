@@ -11,7 +11,7 @@ const sessionId='33333333-3333-4333-8333-333333333333'
 const identity='22222222-2222-7222-8222-222222222222'
 const authIssuer='https://aqcwhqdzniruvoqwfsij.supabase.co'
 const body={version:'maya.access.v1',sourceProjectId:'orbis-foundation',userId,authIssuer,projectId:'orbis-maya',capability:'general.chat'}
-async function exercise(session,live,grants=[{orbis_identity_id:identity}],issuer=authIssuer) {
+async function exercise(session,live,grants=[{orbis_identity_id:identity}],issuer=authIssuer,requestBody=body) {
  let handler
  const queries=[]
  const sql=async(strings,...args)=>{
@@ -31,7 +31,7 @@ async function exercise(session,live,grants=[{orbis_identity_id:identity}],issue
    decideAccess,TextDecoder,TextEncoder,Uint8Array,crypto,Response})
  const response=await handler(new Request('https://fixture.invalid/',{method:'POST',
   headers:{'content-type':'application/json','x-orbis-service-key':'fixture',...(session?{'x-orbis-maya-session':session}:{})},
-  body:JSON.stringify({...body,authIssuer:issuer})}))
+  body:JSON.stringify({...requestBody,authIssuer:issuer})}))
  return {result:await response.json(),queries}
 }
 test('strict reporting session requires one matching active customer without enrollment',async()=>{
@@ -50,4 +50,10 @@ test('legacy access does not require or expose session extension',async()=>{
  assert.equal(data.result.allowed,true)
  assert.equal('sessionId' in data.result,false)
  assert.ok(data.queries.some(q=>q.includes('enroll_maya_user')))
+})
+
+test('a valid JSON object missing required access fields is rejected',async()=>{
+ const data=await exercise(sessionId,[{}],undefined,authIssuer,{version:'invalid'})
+ assert.equal(data.result.error,'invalid_request')
+ assert.equal(data.queries.some(q=>q.includes('maya_grants')),false)
 })
