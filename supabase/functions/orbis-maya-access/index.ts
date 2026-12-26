@@ -28,6 +28,9 @@ Deno.serve(async request => {
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
     body=JSON.parse(new TextDecoder().decode(bytes))
   }catch{return json(400,{error:'invalid_request'})}
+  const sessionId=request.headers.get('x-orbis-maya-session')
+  if(sessionId!==null && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(sessionId))
+    return json(400,{error:'invalid_session'})
   const databaseUrl=Deno.env.get('SUPABASE_DB_URL')
   if(!databaseUrl)return json(503,{error:'policy_unavailable'})
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
@@ -38,7 +41,7 @@ Deno.serve(async request => {
     if(sources.length!==1)return json(403,{error:'service_key_not_authorized'})
     const result=await decideAccess(body,sources[0].project_id,async (input:{sourceProjectId:string;authIssuer:string;userId:string;projectId:string;capability:string})=>{
       if(sources[0].auth_issuer!==input.authIssuer)return []
-      await sql`select orbis_membership.enroll_maya_user(${keyHash},${input.authIssuer},${input.userId}::uuid)`
+      if(!sessionId)await sql`select orbis_membership.enroll_maya_user(${keyHash},${input.authIssuer},${input.userId}::uuid)`
       const rows=await sql`
         select g.orbis_identity_id from orbis_membership.maya_grants g
         join orbis_identity.identities i using(orbis_identity_id)
@@ -50,9 +53,19 @@ Deno.serve(async request => {
             where p.orbis_identity_id=g.orbis_identity_id and p.project_id=g.source_project_id
               and p.local_entity_type='user' and p.local_entity_id=g.auth_user_id::text and p.revoked_at is null)
         limit 2`
+      if(sessionId){
+        if(rows.length!==1 || input.authIssuer!=='https://aqcwhqdzniruvoqwfsij.supabase.co')return []
+        const live=await sql`select 1 from auth.sessions s join auth.users u on s.user_id=u.id
+          join orbis_customer.accounts a on a.auth_user_id=s.user_id
+          where s.id=${sessionId}::uuid and s.user_id=${input.userId}::uuid
+          and u.deleted_at is null and (s.not_after is null or s.not_after>now())
+          and a.orbis_identity_id=${rows[0].orbis_identity_id}::uuid
+          and not exists(select from orbis_customer.maya_closures c where c.identity_id=a.orbis_identity_id)`
+        if(live.length!==1)return []
+      }
       return rows.map(row=>row.orbis_identity_id)
     })
-    return result?json(200,result):json(400,{error:'invalid_request'})
+    return result?json(200,sessionId && result.allowed ? {...result,sessionId} : result):json(400,{error:'invalid_request'})
   }catch{return json(503,{error:'policy_unavailable'})}
   finally{await sql.end({timeout:1})}
 })

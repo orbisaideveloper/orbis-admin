@@ -102,6 +102,15 @@ export function createCustomerService(options: CustomerServiceOptions) {
     return { version: 'orbis.customer.v1', customer,
       session: { accessToken: session.access_token, refreshToken: session.refresh_token, expiresIn: session.expires_in } }
   }
+  async function mayaUser(accessToken: string) {
+      ready()
+      const user = await verify(accessToken)
+      const claims = record(JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString()))
+      if (typeof claims.exp !== 'number' || claims.exp <= Date.now() / 1000)
+        throw new CustomerError(401, 'CUSTOMER_LOGIN_REQUIRED')
+      return user
+  }
+
   async function verifiedSession(accessToken: string, requestedProduct?: string) {
     ready()
     const user = await verify(accessToken)
@@ -223,6 +232,18 @@ export function createCustomerService(options: CustomerServiceOptions) {
         p_project_id: scope.projectId, p_environment: scope.environment,
       })
       return productBinding(value, { ...scope, orbisIdentityId: customer.orbisIdentityId })
+    },
+    async mayaAssociation(accessToken: string) {
+      const user = await mayaUser(accessToken)
+      return request('/rest/v1/rpc/orbis_maya_associate', options.serviceKey!, {
+        p_user: user.id, p_session: user.session_id,
+      })
+    },
+    async mayaDeletion(accessToken: string, requestId: string | null) {
+      const user = await mayaUser(accessToken)
+      return request('/rest/v1/rpc/orbis_maya_deletion', options.serviceKey!, {
+        p_user: user.id, p_session: user.session_id, p_request: requestId,
+      })
     },
     current(accessToken: string) { return verifiedSession(accessToken) },
     verifiedSession,
