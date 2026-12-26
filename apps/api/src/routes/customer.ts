@@ -1,3 +1,4 @@
+import { registerMayaPrivacy } from '../customer/maya-privacy.js'
 import { createLoginActivity, observeLogin } from '../customer/login-activity.js'
 import { createMayaProfiles } from '../customer/maya-profiles.js'
 import type { FastifyInstance } from 'fastify'
@@ -5,7 +6,7 @@ import { createCustomerRecovery } from '../customer/recovery.js'
 import { createCustomerService, CustomerError } from '../customer/service.js'
 
 type Service = Pick<ReturnType<typeof createCustomerService>,
-  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle' | 'security'>>
+  'available' | 'authenticate' | 'refresh' | 'product' | 'profile' | 'current' | 'logout' | 'directory'> & Partial<Pick<ReturnType<typeof createCustomerService>, 'googleChallenge' | 'authenticateGoogle' | 'security' | 'mayaDeletion' | 'mayaAssociation'>>
 export function registerCustomerRoutes(app: FastifyInstance, service: Service = createCustomerService({
   enabled: process.env.ORBIS_CUSTOMER_AUTH === 'enabled',
   customerSecuritySettings: process.env.ORBIS_CUSTOMER_SECURITY_SETTINGS === 'enabled',
@@ -77,6 +78,7 @@ export function registerCustomerRoutes(app: FastifyInstance, service: Service = 
     scope.post('/refresh', { bodyLimit: 16384 }, async request => service.refresh(request.body))
     scope.get<{ Params: { project: string; environment: string } }>('/session/products/:project/:environment', async request =>
       service.product(token(request.headers.authorization), request.params.project, request.params.environment))
+    registerMayaPrivacy(scope, service.mayaDeletion, service.mayaAssociation)
     scope.get('/maya/profiles', async request => mayaProfiles(token(request.headers.authorization)))
     scope.post('/maya/profiles', { bodyLimit: 8192 }, async request => mayaProfiles(token(request.headers.authorization), request.body))
     scope.get('/profile', async request => service.profile(token(request.headers.authorization)))
