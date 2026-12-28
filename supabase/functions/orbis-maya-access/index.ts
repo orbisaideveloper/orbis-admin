@@ -41,10 +41,17 @@ Deno.serve(async request => {
   const keyHash=[...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,'0')).join('')
   const sql=postgres(databaseUrl,{max:1,prepare:false,idle_timeout:2,connect_timeout:5})
   try {
-    const sources=await sql`select source_project_id as project_id, auth_issuer from orbis_membership.maya_service_keys where key_hash=${keyHash} and revoked_at is null limit 1`
+    const sources=await sql`select source_project_id as project_id, auth_issuer, central_association_access from orbis_membership.maya_service_keys where key_hash=${keyHash} and revoked_at is null limit 1`
     if(sources.length!==1)return json(403,{error:'service_key_not_authorized'})
     const result=await decideAccess(body,sources[0].project_id,async (input:{sourceProjectId:string;authIssuer:string;userId:string;projectId:string;capability:string})=>{
       if(sources[0].auth_issuer!==input.authIssuer)return []
+      if(sources[0].central_association_access){
+        if(!sessionId)return []
+        const matches=await sql`
+          select orbis_identity_id from orbis_membership.central_maya_association_access(
+            ${keyHash},${input.authIssuer},${input.userId}::uuid,${sessionId}::uuid,${input.capability})`
+        return matches.map(row=>row.orbis_identity_id)
+      }
       if(!sessionId)await sql`select orbis_membership.enroll_maya_user(${keyHash},${input.authIssuer},${input.userId}::uuid)`
       const rows=await sql`
         select g.orbis_identity_id from orbis_membership.maya_grants g
