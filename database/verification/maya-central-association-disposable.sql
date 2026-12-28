@@ -82,11 +82,15 @@ begin
  insert into orbis_membership.maya_grants(source_project_id,auth_issuer,auth_user_id,orbis_identity_id,capability,enabled,expires_at)
  values('orbis-admin',issuer,usr,person,'general.chat',false,now()+interval '1 day');
  if exists(select from orbis_membership.central_maya_association_access(repeat('b',64),issuer,usr,sid,'general.chat')) then raise exception 'explicit disabled grant overridden'; end if;
- update orbis_membership.maya_grants set enabled=true,expires_at=now()-interval '1 second';
+ update orbis_membership.maya_grants set enabled=true,expires_at=now()-interval '1 second'
+ where source_project_id='orbis-admin' and auth_issuer=issuer and auth_user_id=usr and project_id='orbis-maya' and capability='general.chat';
  if exists(select from orbis_membership.central_maya_association_access(repeat('b',64),issuer,usr,sid,'general.chat')) then raise exception 'expired grant overridden'; end if;
- update orbis_membership.maya_grants set expires_at=now()+interval '1 day',orbis_identity_id=other_person;
+ update orbis_membership.maya_grants set expires_at=now()+interval '1 day',orbis_identity_id=other_person
+ where source_project_id='orbis-admin' and auth_issuer=issuer and auth_user_id=usr and project_id='orbis-maya' and capability='general.chat';
  if exists(select from orbis_membership.central_maya_association_access(repeat('b',64),issuer,usr,sid,'general.chat')) then raise exception 'foreign identity grant'; end if;
- delete from orbis_membership.maya_grants;
+ delete from orbis_membership.maya_grants
+ where source_project_id='orbis-admin' and auth_issuer=issuer and auth_user_id=usr and project_id='orbis-maya' and capability='general.chat';
+ if (select orbis_identity_id from orbis_membership.central_maya_association_access(repeat('b',64),issuer,usr,sid,'general.chat')) is distinct from person then raise exception 'scoped fixture cleanup did not restore association policy'; end if;
  insert into orbis_customer.maya_closures(identity_id) values(person);
  if exists(select from orbis_membership.central_maya_association_access(repeat('b',64),issuer,usr,sid,'general.chat')) then raise exception 'closed account'; end if;
  if (select orbis_identity_id from orbis_membership.central_maya_association_access(repeat('b',64),issuer,other_user,other_sid,'general.chat')) is distinct from other_person then raise exception 'unrelated account impacted'; end if;
