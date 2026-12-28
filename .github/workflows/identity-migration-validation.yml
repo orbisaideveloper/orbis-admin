@@ -13,6 +13,12 @@ on:
       - database/migrations/20260912150000_identity_foundation.sql
       - database/migrations/20260912160000_identity_action_guards.sql
       - database/verification/identity_foundation_disposable.sql
+      - database/migrations/20261228000100_maya_central_association_access.sql
+      - database/migrations/20261226000100_maya_privacy.sql
+      - database/control/maya-membership.sql
+      - database/control/maya-astro-capability.sql
+      - database/control/maya-service-keys.schema-snapshot.sql
+      - database/verification/maya-central-association-disposable.sql
       - .github/workflows/identity-migration-validation.yml
   push:
     branches:
@@ -21,6 +27,12 @@ on:
       - database/migrations/20260912150000_identity_foundation.sql
       - database/migrations/20260912160000_identity_action_guards.sql
       - database/verification/identity_foundation_disposable.sql
+      - database/migrations/20261228000100_maya_central_association_access.sql
+      - database/migrations/20261226000100_maya_privacy.sql
+      - database/control/maya-membership.sql
+      - database/control/maya-astro-capability.sql
+      - database/control/maya-service-keys.schema-snapshot.sql
+      - database/verification/maya-central-association-disposable.sql
       - .github/workflows/identity-migration-validation.yml
   workflow_dispatch:
 
@@ -168,6 +180,11 @@ jobs:
 
             echo
             echo "DISPOSABLE_REAL_DB_RESULT=PASS"
+
+            echo "## Maya Central association policy (independent empty database)"
+            "${PSQL[@]}" -c 'CREATE DATABASE orbis_maya_disposable'
+            "${PSQL[@]}" -d orbis_maya_disposable -f database/verification/maya-central-association-disposable.sql
+            echo "MAYA_CENTRAL_ASSOCIATION_RESULT=PASS"
 
           } 2>&1 | tee "$REPORT"
 
